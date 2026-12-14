@@ -68,6 +68,9 @@ func (f *statusFixture) run(_ context.Context, name string, args ...string) ([]b
 		}
 		rows := []statusIssue{}
 		for _, row := range f.rows {
+			if len(a) > 2 && a[1] == "--id" && row.ID != a[2] {
+				continue
+			}
 			if len(a) > 2 && a[1] == "--parent" {
 				found := false
 				for _, parent := range f.parents[row.ID] {
@@ -79,35 +82,13 @@ func (f *statusFixture) run(_ context.Context, name string, args ...string) ([]b
 					continue
 				}
 			}
+			for _, parent := range f.parents[row.ID] {
+				row.Edges = append(row.Edges, statusEdge{Source: row.ID, Target: parent, Type: "parent-child"})
+			}
+			for _, blocker := range f.blocks[row.ID] {
+				row.Edges = append(row.Edges, statusEdge{Source: row.ID, Target: blocker, Type: "blocks"})
+			}
 			rows = append(rows, row)
-		}
-		return json.Marshal(rows)
-	case "show":
-		for _, row := range f.rows {
-			if row.ID == a[1] {
-				return json.Marshal([]statusIssue{row})
-			}
-		}
-		return nil, fmt.Errorf("missing %s", a[1])
-	case "dep":
-		if len(a) < 6 || a[len(a)-3] != "--type" || a[len(a)-1] != "--direction=down" {
-			return nil, fmt.Errorf("wrong direction")
-		}
-		kind := a[len(a)-2]
-		ids := a[2 : len(a)-3]
-		rows := []map[string]string{}
-		for _, id := range ids {
-			targets := f.parents[id]
-			if kind == "blocks" {
-				targets = f.blocks[id]
-			}
-			for _, target := range targets {
-				if len(ids) == 1 {
-					rows = append(rows, map[string]string{"id": target, "dependency_type": kind})
-				} else {
-					rows = append(rows, map[string]string{"issue_id": id, "depends_on_id": target, "type": kind})
-				}
-			}
 		}
 		return json.Marshal(rows)
 	}
@@ -165,7 +146,7 @@ func TestStatusSelectedSubtree(t *testing.T) {
 		t.Fatal("scope expanded", text)
 	}
 	for _, call := range f.calls {
-		if strings.HasPrefix(call, "list ") && !strings.HasPrefix(call, "list --parent ") {
+		if !strings.HasPrefix(call, "list --parent ") && !strings.HasPrefix(call, "list --id ") {
 			t.Fatal("unscoped inventory", call)
 		}
 	}
@@ -222,7 +203,7 @@ func TestStatusFailures(t *testing.T) {
 				f.blocks["a"] = []string{"b"}
 				f.blocks["b"] = []string{"a"}
 			case "edge-shape":
-				f.raw["dep"] = `[{"surprise":true}]`
+				f.rows[0].Edges = []statusEdge{{}}
 			case "offline":
 				f.fail["list"] = "offline"
 			}
@@ -268,26 +249,18 @@ func TestStatusExceptionalFields(t *testing.T) {
 func TestStatusExplicitEdgesAndRedirect(t *testing.T) {
 	f := newStatusFixture(t)
 	f.rows = []statusIssue{issue("a", "task", "open"), issue("b", "epic", "open")}
-	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name == "bd" && len(args) > 8 && args[4] == "dep" {
-			if args[6] == "a" && args[len(args)-2] == "parent-child" {
-				return []byte(`[{"issue_id":"a","depends_on_id":"b","type":"parent-child"}]`), nil
-			}
-			return []byte("[]"), nil
-		}
-		return f.run(ctx, name, args...)
-	}
+	f.rows[0].Edges = []statusEdge{{Source: "a", Target: "b", Type: "parent-child"}}
 	var out bytes.Buffer
-	if err := ShowStatus(context.Background(), f.root, "", run, &out); err != nil || !strings.Contains(out.String(), "  - ○ `a`") {
+	if err := ShowStatus(context.Background(), f.root, "", f.run, &out); err != nil || !strings.Contains(out.String(), "  - ○ `a`") {
 		t.Fatal(out.String(), err)
 	}
 	t.Setenv("BEADS_DIR", "/elsewhere")
-	if err := ShowStatus(context.Background(), f.root, "", run, &out); err == nil {
+	if err := ShowStatus(context.Background(), f.root, "", f.run, &out); err == nil {
 		t.Fatal("accepted redirected DB")
 	}
 }
 
-func TestStatusBatchedCalls(t *testing.T) {
+func TestStatusInventoryOnly(t *testing.T) {
 	for _, count := range []int{1, 128, 129, 500} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			f := newStatusFixture(t)
@@ -308,50 +281,36 @@ func TestStatusBatchedCalls(t *testing.T) {
 			if err != nil || !strings.Contains(text, fmt.Sprintf("закрыто %d/%d задач", count-(count+9)/10, count)) {
 				t.Fatal(text, err)
 			}
-			parentCalls, blockCalls := 0, 0
-			for _, call := range f.calls {
-				switch {
-				case strings.HasSuffix(call, "--type parent-child --direction=down"):
-					parentCalls++
-				case strings.HasSuffix(call, "--type blocks --direction=down"):
-					blockCalls++
-				}
-			}
-			if parentCalls != (count+1+127)/128 || blockCalls != 1 || len(f.calls) != 1+parentCalls+blockCalls {
-				t.Fatalf("per-issue CLI reads returned: %d parent, %d blocks, %d total", parentCalls, blockCalls, len(f.calls))
+			if len(f.calls) != 1 {
+				t.Fatalf("expected one inventory read, got %v", f.calls)
 			}
 		})
 	}
 }
 
-func TestStatusBatchEdgeValidation(t *testing.T) {
-	for _, raw := range []string{
-		`[{"id":"b","dependency_type":"parent-child"}]`,
-		`[{"issue_id":"foreign","depends_on_id":"b","type":"parent-child"}]`,
-		`[{"issue_id":"a","depends_on_id":"","type":"parent-child"}]`,
-		`[{"issue_id":"a","depends_on_id":"b","type":"blocks"}]`,
+func TestStatusInventoryEdgeValidation(t *testing.T) {
+	for _, edge := range []statusEdge{
+		{Target: "b", Type: "parent-child"},
+		{Source: "foreign", Target: "b", Type: "parent-child"},
+		{Source: "a", Type: "parent-child"},
+		{Source: "a", Target: "b"},
 	} {
 		f := newStatusFixture(t)
 		f.rows = []statusIssue{issue("a", "task", "open"), issue("b", "epic", "open")}
-		f.raw["dep"] = raw
+		f.rows[0].Edges = []statusEdge{edge}
 		text, err := f.show("")
 		if err == nil || !strings.Contains(text, "Связи не подтверждены") || strings.Contains(text, "закрыто 0/") {
-			t.Fatalf("accepted invalid batch %s: %s, %v", raw, text, err)
+			t.Fatalf("accepted invalid edge %+v: %s, %v", edge, text, err)
 		}
 	}
 }
 
-func TestStatusBatchFailureAndDuplicates(t *testing.T) {
+func TestStatusDuplicateEdges(t *testing.T) {
 	f := newStatusFixture(t)
 	f.rows = []statusIssue{issue("a", "task", "open"), issue("b", "epic", "open")}
 	f.parents["a"] = []string{"b", "b"}
 	text, err := f.show("")
 	if err != nil || !strings.Contains(text, "закрыто 0/1 задач") {
-		t.Fatal(text, err)
-	}
-	f.fail["dep"] = "offline"
-	text, err = f.show("")
-	if err == nil || !strings.Contains(text, "offline") || strings.Contains(text, "Незавершённых работ нет") {
 		t.Fatal(text, err)
 	}
 }
@@ -390,7 +349,7 @@ func TestStatusExternalBlockCycle(t *testing.T) {
 	}
 }
 
-func TestStatusMultipleBlockBatches(t *testing.T) {
+func TestStatusManyBlockers(t *testing.T) {
 	f := newStatusFixture(t)
 	for i := 0; i < 260; i++ {
 		id := fmt.Sprintf("task-%03d", i)
@@ -403,7 +362,7 @@ func TestStatusMultipleBlockBatches(t *testing.T) {
 	if err != nil || strings.Count(text, "ждёт `task-000`") != 259 {
 		t.Fatal(text, err)
 	}
-	if len(f.calls) != 7 { // inventory + three parent batches + three block batches
+	if len(f.calls) != 1 {
 		t.Fatal("unexpected call count", len(f.calls))
 	}
 }
@@ -421,20 +380,12 @@ func TestStatusExternalBlockFrontier(t *testing.T) {
 	}
 }
 
-func TestStatusFailedBatchKeepsOtherBatches(t *testing.T) {
+func TestStatusMalformedEdgeKeepsOtherIssues(t *testing.T) {
 	f := newStatusFixture(t)
-	for i := 0; i < 130; i++ {
-		f.rows = append(f.rows, issue(fmt.Sprintf("task-%03d", i), "task", "open"))
-	}
-	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name == "bd" && len(args) > 8 && args[4] == "dep" && args[6] == "task-000" && args[len(args)-2] == "parent-child" {
-			return nil, fmt.Errorf("batch unavailable")
-		}
-		return f.run(ctx, name, args...)
-	}
-	var out bytes.Buffer
-	err := ShowStatus(context.Background(), f.root, "", run, &out)
-	if err == nil || !strings.Contains(out.String(), "batch unavailable") || !strings.Contains(out.String(), "- ○ `task-129`") || !strings.Contains(out.String(), "Связи не подтверждены") {
-		t.Fatal(out.String(), err)
+	f.rows = []statusIssue{issue("malformed", "task", "open"), issue("healthy", "task", "open")}
+	f.rows[0].Edges = []statusEdge{{Source: "malformed", Type: "parent-child"}}
+	text, err := f.show("")
+	if err == nil || !strings.Contains(text, "некорректная запись dependencies") || !strings.Contains(text, "- ○ `healthy`") || !strings.Contains(text, "Связи не подтверждены") {
+		t.Fatal(text, err)
 	}
 }

@@ -5,20 +5,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
 type statusIssue struct {
-	ID       string     `json:"id"`
-	Title    string     `json:"title"`
-	Type     string     `json:"issue_type"`
-	Status   string     `json:"status"`
-	Parent   string     `json:"parent"`
-	Priority *int       `json:"priority"`
-	Assignee string     `json:"assignee"`
-	Due      *time.Time `json:"due_at"`
+	ID       string       `json:"id"`
+	Title    string       `json:"title"`
+	Type     string       `json:"issue_type"`
+	Status   string       `json:"status"`
+	Parent   string       `json:"parent"`
+	Priority *int         `json:"priority"`
+	Assignee string       `json:"assignee"`
+	Due      *time.Time   `json:"due_at"`
+	Edges    []statusEdge `json:"dependencies,omitempty"`
+}
+
+type statusEdge struct {
+	Source string `json:"issue_id"`
+	Target string `json:"depends_on_id"`
+	Type   string `json:"type"`
 }
 
 type statusPlan struct {
@@ -78,6 +86,26 @@ func (p *statusPlan) add(row statusIssue) error {
 		return fmt.Errorf("duplicate issue ID %s", row.ID)
 	}
 	p.rows[row.ID] = row
+	for _, edge := range row.Edges {
+		if edge.Source != row.ID || edge.Target == "" || edge.Type == "" {
+			p.problem(row.ID, "некорректная запись dependencies в bd list")
+			continue
+		}
+		switch edge.Type {
+		case "parent-child":
+			p.parents[row.ID] = append(p.parents[row.ID], edge.Target)
+		case "blocks":
+			p.blocks[row.ID] = append(p.blocks[row.ID], edge.Target)
+		}
+	}
+	if parents := p.parents[row.ID]; len(parents) > 1 {
+		slices.Sort(parents)
+		p.parents[row.ID] = slices.Compact(parents)
+	}
+	if blocks := p.blocks[row.ID]; len(blocks) > 1 {
+		slices.Sort(blocks)
+		p.blocks[row.ID] = slices.Compact(blocks)
+	}
 	return nil
 }
 
@@ -86,59 +114,13 @@ func (p *statusPlan) get(ctx context.Context, id string) error {
 		return nil
 	}
 	var rows []statusIssue
-	if err := p.read(ctx, &rows, "show", id, "--brief-deps"); err != nil {
+	if err := p.read(ctx, &rows, append([]string{"list", "--id", id}, statusListArgs...)...); err != nil {
 		return err
 	}
 	if len(rows) != 1 || rows[0].ID != id {
-		return fmt.Errorf("unexpected bd show result for %s", id)
+		return fmt.Errorf("bd list --id %s: expected one exact issue, got %d rows", id, len(rows))
 	}
 	return p.add(rows[0])
-}
-
-// Bound argv size as well as the number of CLI startups. Multi-ID dep list
-// returns explicit source/target records; the single-ID form may return issues.
-const statusEdgeBatchSize = 128
-
-func (p *statusPlan) edges(ctx context.Context, ids []string, kind string) (map[string][]string, error) {
-	result := make(map[string][]string, len(ids))
-	for _, id := range ids {
-		result[id] = nil
-	}
-	var rows []struct {
-		ID             string `json:"id"`
-		DependencyType string `json:"dependency_type"`
-		Issue          string `json:"issue_id"`
-		DependsOn      string `json:"depends_on_id"`
-		Type           string `json:"type"`
-	}
-	args := append([]string{"dep", "list"}, ids...)
-	args = append(args, "--type", kind, "--direction=down")
-	if err := p.read(ctx, &rows, args...); err != nil {
-		return nil, err
-	}
-	seen := map[string]map[string]bool{}
-	for _, edge := range rows {
-		source, target := edge.Issue, edge.DependsOn
-		if len(ids) == 1 && edge.DependencyType == kind && edge.ID != "" {
-			source, target = ids[0], edge.ID
-		} else if edge.Type != kind {
-			return nil, fmt.Errorf("unknown %s edge shape", kind)
-		}
-		if _, ok := result[source]; !ok || target == "" {
-			return nil, fmt.Errorf("unknown %s edge endpoints", kind)
-		}
-		if seen[source] == nil {
-			seen[source] = map[string]bool{}
-		}
-		if !seen[source][target] {
-			result[source] = append(result[source], target)
-			seen[source][target] = true
-		}
-	}
-	for _, targets := range result {
-		sort.Strings(targets)
-	}
-	return result, nil
 }
 
 func (p *statusPlan) problem(id, message string) {
@@ -200,52 +182,45 @@ func (p *statusPlan) load(ctx context.Context, selected string) error {
 			return err
 		}
 	}
-	// Resolve parents, including ancestors outside a selected subtree.
+	// List returns typed dependency records alongside each issue. Resolve only
+	// ancestors outside a selected subtree; the full inventory needs no rereads.
+	ids := make([]string, 0, len(p.scope))
+	for id := range p.scope {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
 	processed := map[string]bool{}
-	for {
-		pending := []string{}
-		for id := range p.rows {
-			if !processed[id] {
-				pending = append(pending, id)
-			}
+	pending := append([]string(nil), ids...)
+	for len(pending) > 0 {
+		id := pending[0]
+		pending = pending[1:]
+		if processed[id] {
+			continue
 		}
-		if len(pending) == 0 {
-			break
+		processed[id] = true
+		parents := p.parents[id]
+		if expected, ok := expectedParents[id]; ok && (len(parents) != 1 || parents[0] != expected) {
+			p.problem(id, "состав детей расходится со связью родителя")
 		}
-		sort.Strings(pending)
-		if len(pending) > statusEdgeBatchSize {
-			pending = pending[:statusEdgeBatchSize]
+		if parent := p.rows[id].Parent; parent != "" && (len(parents) != 1 || parents[0] != parent) {
+			p.problem(id, "поле parent расходится со связью родителя")
 		}
-		edges, edgeErr := p.edges(ctx, pending, "parent-child")
-		for _, id := range pending {
-			processed[id] = true
-			if edgeErr != nil {
-				p.problem(id, edgeErr.Error())
-				continue
-			}
-			parents := edges[id]
-			p.parents[id] = parents
-			if expected, ok := expectedParents[id]; ok && (len(parents) != 1 || parents[0] != expected) {
-				p.problem(id, "состав детей расходится со связью родителя")
-			}
-			if parent := p.rows[id].Parent; parent != "" && (len(parents) != 1 || parents[0] != parent) {
-				p.problem(id, "поле parent расходится со связью родителя")
-			}
-			if len(parents) > 1 {
-				p.problem(id, "несколько родителей")
-			}
-			for _, parent := range parents {
+		if len(parents) > 1 {
+			p.problem(id, "несколько родителей")
+		}
+		for _, parent := range parents {
+			if _, ok := p.rows[parent]; !ok {
 				if selected == "" {
-					if _, ok := p.rows[parent]; !ok {
-						p.problem(id, "родитель "+parent+" отсутствует в inventory")
-						continue
-					}
-				} else if err := p.get(ctx, parent); err != nil {
-					p.problem(id, "родитель "+parent+" не проверен")
+					p.problem(id, "родитель "+parent+" отсутствует в inventory")
 					continue
 				}
-				p.children[parent] = append(p.children[parent], id)
+				if err := p.get(ctx, parent); err != nil {
+					p.problem(id, fmt.Sprintf("родитель %s не проверен: %v", parent, err))
+					continue
+				}
+				pending = append(pending, parent)
 			}
+			p.children[parent] = append(p.children[parent], id)
 		}
 	}
 	// Mark every member of parent cycles, not just the first repeated endpoint.
@@ -269,40 +244,26 @@ func (p *statusPlan) load(ctx context.Context, selected string) error {
 			current = p.parents[current][0]
 		}
 	}
-	ids := []string{}
-	for id := range p.scope {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	checkedBlocks := map[string]bool{}
 	for len(ids) > 0 {
-		batch := []string{}
-		for len(ids) > 0 && len(batch) < statusEdgeBatchSize {
-			id := ids[0]
-			ids = ids[1:]
-			if checkedBlocks[id] || p.rows[id].Status == "closed" {
-				continue
-			}
-			checkedBlocks[id] = true
-			batch = append(batch, id)
-		}
-		if len(batch) == 0 {
+		id := ids[0]
+		ids = ids[1:]
+		if checkedBlocks[id] || p.rows[id].Status == "closed" {
 			continue
 		}
-		edges, edgeErr := p.edges(ctx, batch, "blocks")
-		for _, id := range batch {
-			if edgeErr != nil {
-				p.diagnostics = append(p.diagnostics, id+": "+edgeErr.Error())
-				continue
-			}
-			p.blocks[id] = edges[id]
-			for _, blocker := range edges[id] {
+		checkedBlocks[id] = true
+		for _, blocker := range p.blocks[id] {
+			if _, ok := p.rows[blocker]; !ok {
+				if selected == "" {
+					p.diagnostics = append(p.diagnostics, id+": блокер "+blocker+" отсутствует в inventory")
+					continue
+				}
 				if err := p.get(ctx, blocker); err != nil {
-					p.diagnostics = append(p.diagnostics, id+": блокер "+blocker+" не проверен")
-				} else {
-					ids = append(ids, blocker)
+					p.diagnostics = append(p.diagnostics, fmt.Sprintf("%s: блокер %s не проверен: %v", id, blocker, err))
+					continue
 				}
 			}
+			ids = append(ids, blocker)
 		}
 	}
 	// DFS checks the directed active prerequisite graph, including external paths.
@@ -326,6 +287,10 @@ func (p *statusPlan) load(ctx context.Context, selected string) error {
 	}
 	blockIDs := []string{}
 	for id := range p.blocks {
+		if !checkedBlocks[id] {
+			delete(p.blocks, id)
+			continue
+		}
 		blockIDs = append(blockIDs, id)
 	}
 	sort.Strings(blockIDs)

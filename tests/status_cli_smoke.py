@@ -112,7 +112,7 @@ assert run(BINARY, "--status", cwd=linked / "nested").stdout == result.stdout
 assert bd("list", "--all", "--limit", "0", "--flat") == before
 assert run("git", "rev-parse", "HEAD").stdout == head
 assert run("bd", "--readonly", "dolt", "status", "--json").stdout == dolt_before
-# Exercise real multi-ID dep output across the 128-ID batch boundary, too.
+# Exercise one inventory larger than the former dependency batch boundary.
 bulk = ROOT / "bulk.md"
 bulk.write_text(
     "".join(
@@ -129,7 +129,16 @@ for i in range(130):
 assert bd("list", "--all", "--limit", "0", "--flat") == bulk_before
 assert run("git", "rev-parse", "HEAD").stdout == head
 assert run("bd", "--readonly", "dolt", "status", "--json").stdout == bulk_dolt
+# Beads allows a dependency on an unknown ID in another project. The typed
+# edge must survive the list response even though there is no target row.
+bd("dep", "add", task, "other-missing", "--type", "blocks", write=True)
+for selection in ((), (epic,)):
+    incomplete = run(BINARY, "--status", *selection, ok=False)
+    assert incomplete.returncode == 1, incomplete
+    assert "`other-missing` не проверен" in incomplete.stdout, incomplete
+    assert f"блокер other-missing" in incomplete.stdout, incomplete
 print(result.stdout)
 print(
-    "PASS: real readonly status, scoped blockers, linked worktree, 134-issue batches, unchanged issues/Git/Dolt"
+    "PASS: real readonly status, scoped and missing blockers, linked worktree, "
+    "134-issue inventory, unchanged issues/Git/Dolt"
 )

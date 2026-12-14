@@ -17,8 +17,11 @@ import (
 // Killing an API client on timeout/SIGINT does not interrupt the server session.
 type Runner func(context.Context, string, ...string) ([]byte, error)
 
+const cliTimeout = 45 * time.Second
+
 func Exec(ctx context.Context, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	caller := ctx
+	ctx, cancel := context.WithTimeout(caller, cliTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stderr bytes.Buffer
@@ -38,7 +41,16 @@ func Exec(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd.Stdout = output
 	err = cmd.Run()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+		switch {
+		case caller.Err() != nil:
+			err = caller.Err()
+		case ctx.Err() == context.DeadlineExceeded:
+			err = fmt.Errorf("timed out after %s: %w", cliTimeout, ctx.Err())
+		}
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			return nil, fmt.Errorf("%s: %w: %s", name, err, detail)
+		}
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if _, err := output.Seek(0, 0); err != nil {
 		return nil, err

@@ -523,8 +523,13 @@ func TestExecLargeResponseAndCleanup(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := Exec(ctx, "python3", "-c", "import time;time.sleep(30)"); err == nil {
+	if _, err := Exec(ctx, "python3", "-c", "import time;time.sleep(30)"); !errors.Is(err, context.Canceled) {
 		t.Fatal("ignored cancellation")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := Exec(ctx, "sleep", "30"); !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "signal: killed") {
+		t.Fatalf("expected clear deadline error, got %v", err)
 	}
 }
 
