@@ -16,7 +16,7 @@ type Config struct {
 }
 
 func LoadConfig(global, project string) (Config, error) {
-	c := Config{60 * time.Second, 6, 12}
+	c := Config{60 * time.Second, 5, 12}
 	for _, path := range []string{global, project} {
 		f, err := os.Open(path)
 		if os.IsNotExist(err) {

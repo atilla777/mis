@@ -143,7 +143,7 @@ Project: `<canonical-root>/.mis/dispatcher.yaml`.
 ```yaml
 scheduler:
   interval: 60s
-  max_concurrent_tasks: 6
+  max_concurrent_tasks: 5
   max_open_tasks: 12
   selection: oldest_ready_first
 ```

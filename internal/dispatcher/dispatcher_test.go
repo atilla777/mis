@@ -112,18 +112,18 @@ func fixture(count int) (*Dispatcher, *fakeBeads, *fakeOpenCode) {
 	return d, b, o
 }
 
-var defaults = Config{60 * time.Second, 6, 12}
+var defaults = Config{60 * time.Second, 5, 12}
 
 func TestScheduling(t *testing.T) {
 	for _, count := range []int{0, 1, 9} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			d, _, o := fixture(count)
 			n, err := d.Cycle(context.Background(), defaults)
-			if err != nil || n.Started != min(count, 6) {
+			if err != nil || n.Started != min(count, 5) {
 				t.Fatalf("%+v %v", n, err)
 			}
 			_, err = d.Cycle(context.Background(), defaults)
-			if err != nil || len(o.commands) != min(count, 6) {
+			if err != nil || len(o.commands) != min(count, 5) {
 				t.Fatalf("duplicate launch: %v %v", o.commands, err)
 			}
 		})
