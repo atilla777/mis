@@ -31,7 +31,7 @@ Slivka; её точная копия сохранена в `skills/LICENSE-RIS`.
 | MIS target | Источники идей | Что убрать/переосмыслить |
 | --- | --- | --- |
 | `skills/mis-port-op-plan-milestones/` | `ris-port-op-plan-roadmap` | Веха может быть чисто технической; без RIS feature graph и специальных согласований |
-| `skills/mis-port-op-plan-tasks/` | `ris-port-op-decompose-feature-spec` и `ris-port-op-plan-epic-features` | Без обязательных Feature spec/design/AC IDs; минимальная Task и native зависимость; задача может быть технической |
+| `skills/mis-port-op-plan-tasks/` | `ris-port-op-decompose-feature-spec` и `ris-port-op-plan-epic-features` | Без обязательных Feature spec/design/AC IDs; связная посильная Task и native зависимость; задача может быть технической |
 
 ## 3. Тонкая проектная реализация (не буквальная копия)
 
@@ -249,6 +249,10 @@ Portable S1 implement/review/interview и их ресурсы не измене�
 в native полях; milestone не задаёт квоту Task. Это намеренное уточнение прежнего
 принципа минимизации, не изменение portable S1 и не новое заимствование RIS.
 Новых runtime ресурсов, полей, конфигов или зависимостей нет.
+
+Уточнение MIS от 2026-12-21: plan-tasks и plan flow проверяют также возможность
+объединить предложения до записи, учитывая повторную стоимость полного цикла.
+Plan-milestones оставляет выбор границ задач этому этапу.
 
 ### Общие правила диалога — 2026-10-28
 
