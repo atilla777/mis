@@ -1,7 +1,7 @@
 ---
 name: mis-flow-run
 description: >-
-  Execute or resume one native Beads Task/Bug in its own OpenCode worktree,
+  Execute or resume one native Beads Task/Bug in its own worktree,
    implement with project checks, synchronize specs, obtain independent review,
    verify Git and Beads publication, check the parent Epic and recover partial effects.
 ---
@@ -46,7 +46,14 @@ Native Bug может быть дефектом либо явно приняты
    снимай reservation, не создавай другую сессию и не повторяй command из-за
    расхождения `phase`. Не убирай резервирование. Текущий Session ID можно получить
    из native `OPENCODE_SESSION_ID` в shell; если он отсутствует, не угадывай его по
-   заголовку/возрасту сессии.
+   заголовку/возрасту сессии. В другом харнесе без `OPENCODE_SESSION_ID` любой
+   Bead с `metadata.mis_dispatcher` безусловно считается чужим/зарезервированным:
+   остановка без claim, правок и снятия резервации.
+   В не-OpenCode харнесе, разделяющем OS/Git-пользователя с OpenCode, используй
+   отдельный effective Beads actor (например, `--actor antigravity` или
+   `BEADS_ACTOR=antigravity`), передавая его в каждую изменяющую команду `bd`
+   (в stateless shell окружение не переносится между вызовами) и проверяя
+   `assignee` при read-back, чтобы не пересекаться с OpenCode.
    Dispatcher только резервирует и отправляет `/mis-run`; единственный atomic
    `bd update --claim` остаётся ниже в этом workflow, после проверки требований.
    В ручной выборке без ID исключай все зарезервированные записи; для продолжения
@@ -94,14 +101,35 @@ Native Bug может быть дефектом либо явно приняты
    владелец возобновляемой работы. Перечитай запись и dependencies. До claim не
    меняй код; после любого race/error сначала восстанови факты, не force/reclaim.
 
-## 2. Native OpenCode worktree и resume
+## 2. Worktree и resume (native OpenCode или штатный `git worktree`)
 
-Для Git-изменений используй **только** native `worktree_list`, `worktree_create`,
+**В OpenCode** используй **только** native `worktree_list`, `worktree_create`,
 `session_move` (в Code Mode — инструменты OpenCode, не shell Worktrunk/adapter).
-Если они недоступны — останови зависимую реализацию, сохрани claim и сообщи причину.
-Не переходи к ручному `git worktree add` как fallback.
+Если в самом OpenCode они недоступны — останови зависимую реализацию, сохрани
+claim и сообщи причину; никогда не переходи в OpenCode к ручному `git worktree add`
+как fallback.
 
-1. Сначала `worktree_list`; сопоставь с `git worktree list --porcelain`,
+**Только в совместимом не-OpenCode харнесе** (например, Antigravity), где native
+worktree/session инструменты отсутствуют конструктивно, разрешён fallback на
+штатный `git worktree` с теми же гарантиями безопасности и без `--force`:
+
+- список и сверка: `git -C <canonical-root> worktree list --porcelain`,
+  сопоставленный с `notes` Bead, Git common-dir, веткой и чистотой;
+- создание новой чистой копии: каталог берётся из `opencode.json(c)`
+  (`worktree.directory`, например `.sdlc/worktrees`, относительный путь
+  разрешается от canonical root проекта) либо согласованного каталога проекта →
+  `<worktree-dir>/<exact-id>` на новой ветке `mis/<exact-id>` от подтверждённой
+  base-ветки/SHA (после проверки отсутствия коллизий пути и ветки);
+- вместо `session_move`: явно привязывай все чтения, правки и команды к
+  проверенному абсолютному пути worktree, отдельно проверяя
+  `git -C <verified-path> rev-parse --show-toplevel`, `--git-common-dir`, branch
+  и status перед записью;
+- при записи связи в `notes` добавляй `harness=<name>` и `session=<session-id>`
+  рядом с Task ID, directory, branch и base SHA.
+
+1. В OpenCode сначала `worktree_list` и сопоставление с `git worktree list
+   --porcelain`; в совместимом не-OpenCode харнесе — `git -C <canonical-root>
+   worktree list --porcelain`. Сверь с
    подтверждёнными notes Task, историей сессии и Git. Имя ветки с ID — только
    подсказка, **не доказательство связи**. Нужны точный ID + канонический путь +
    branch, сохранённые в существующем Bead или подтверждённом результате создания
@@ -116,10 +144,14 @@ Native Bug может быть дефектом либо явно приняты
 3. Если связи ещё нет и нет признаков незавершённого создания, проверь исходный
    путь, HEAD/base, чистоту и native worktree config/setup scripts: создание может
    запускать проектный setup. Не выполняй неизвестные/неразрешённые side effects.
-   Вызови `worktree_create` с именем, содержащим точный Beads ID. Используй
-   **возвращённый** directory, не конструируй ожидаемый путь/branch. Проверь Git
+   В OpenCode вызови `worktree_create` с именем, содержащим точный Beads ID, и
+   используй **возвращённый** directory, не конструируй ожидаемый путь/branch.
+   В совместимом не-OpenCode харнесе без `worktree_create` проверь отсутствие
+   каталога `<worktree-dir>/<exact-id>` и ветки `mis/<exact-id>`, затем создай
+   обычную linked worktree через `git -C <canonical-root> worktree add -b mis/<exact-id> <worktree-dir>/<exact-id> <base-ref>`
+   без `--force`. Проверь Git
    root/common-dir/branch/HEAD, tracked/untracked/ignored состояние и новый список.
-   Если native стратегия дала не linked Git worktree — остановись, не подменяй
+   Если выбранная стратегия дала не linked Git worktree — остановись, не подменяй
    проверку совпадением имени. Не создавай Epic-worktree.
    OpenCode 2.0.32 может вернуть новую копию с detached HEAD. Только для этой
    подтверждённо новой чистой копии проверь отсутствие ветки `mis/<exact-id>` и
@@ -128,12 +160,13 @@ Native Bug может быть дефектом либо явно приняты
    Коллизия ветки/неожиданно грязная копия → reconciliation, не reset/force.
    При resume не переключай существующую копию на новую ветку.
 4. После успешной проверки bounded append/read-back в notes точного Bead:
-   Task ID, абсолютный directory, реальная branch, base SHA. Это обычная связь
+   Task ID, абсолютный directory, реальная branch, base SHA (для не-OpenCode
+   харнеса также `harness` и `session` ID). Это обычная связь
    результата в существующей записи, **не отдельный registry/handoff-файл**.
    При неизвестном эффекте create сначала inventory/Git/session reconciliation;
    orphan/несколько совпадений не разрешай повторным create. При потере этой связи
    остановись с путями-кандидатами, сохрани копию.
-5. `session_move(directory=<verified path>)` выполняй **отдельным вызовом**.
+5. В OpenCode выполняй `session_move(directory=<verified path>)` **отдельным вызовом**.
    До move сохрани в контексте проверенный абсолютный installed root пакета и
    доступность нужных после перехода методов/resources (implement, sync-spec,
    review, publish, Beads completion/publication). Ignored `.opencode/` может
@@ -141,10 +174,15 @@ Native Bug может быть дефектом либо явно приняты
    нужный `SKILL.md` и его условные ресурсы из **этой же проверенной установки**
    по сохранённому абсолютному пути, не угадывай новый root и не копируй/регистрируй
    пакет как часть Task. Недоступный обязательный метод — blocker зависимой части.
-   После границы вызова отдельным действием проверь фактическую location сессии,
-   `pwd`, `git rev-parse --show-toplevel`, `--git-common-dir`, branch и status.
-   Не редактируй по предположению о мгновенном переключении. Если переход не
-   применился/не совпал — blocker; не продолжай запись в старом root. После move
+   После границы вызова (а в совместимом не-OpenCode харнесе без `session_move` —
+   перед первой записью в абсолютный путь worktree) отдельным действием проверь
+   фактическую location/путь работы: в OpenCode `pwd`, `git rev-parse
+   --show-toplevel`, `--git-common-dir`, branch и status; в stateless-shell
+   харнесе — `git -C <verified-path> rev-parse --show-toplevel`,
+   `--git-common-dir`, branch и status.
+   Не редактируй по предположению о мгновенном переключении. Если путь не
+   применился/не совпал — blocker; не продолжай запись в старом root. После
+   перехода/привязки к worktree
    перечитай применимые AGENTS/rules и проверь, что `bd where/context` указывает
    на тот же prepared workspace (возможен shared redirect; не init новую БД).
 
@@ -163,12 +201,16 @@ Native Bug может быть дефектом либо явно приняты
 результаты между implement, review и publish. Не назначай повтор только из-за
 смены этапа; после правок/интеграции переоцени применимость и затронутые проверки.
 
-По политике делегирования common ограниченную реализацию поручай `standard`
-(или выполняй в уже выбранном основном `standard`). Существенную нерешённую
-архитектуру/дизайн, рискованные контракты и сложную диагностику сначала направь
-`advanced` с ограниченным вопросом; при достаточном решении верни реализацию
-standard. Проектирование не обязательно для каждой Task. Передай точную own
-worktree и область; не редактируй её одновременно с исполнителем.
+По политике делегирования common в OpenCode ограниченную реализацию поручай
+`standard` (или выполняй в уже выбранном основном `standard`), а существенную
+нерешённую архитектуру/дизайн, рискованные контракты и сложную диагностику
+сначала направь `advanced` с ограниченным вопросом; при достаточном решении
+верни реализацию `standard`. В совместимом не-OpenCode харнесе применяй
+эквивалентное разделение из `references/delegation.md` (координатор или
+рабочий субагент для ограниченной реализации; старшая модель/read-only
+субагент для сложных решений). Проектирование не обязательно для каждой Task.
+Передай точную own worktree и область; не редактируй её одновременно с
+исполнителем.
 
 Загрузи `mis-port-op-implement-change`. Передай одну Task/Bug: принятые требования,
 exclusions, актуальный код/base, точную разрешённую область, проектные constraints
@@ -186,7 +228,9 @@ delta или обоснованный no-op; сохрани связь spec в B
 
 ## 4. Независимое review и исправления
 
-Загрузи `mis-port-op-review-change`, передай **отдельному reviewer-контексту `advanced`**
+Загрузи `mis-port-op-review-change`, передай **отдельному reviewer-контексту
+`advanced`** (в не-OpenCode харнесе — новому отдельному read-only субагенту на
+старшей модели по политике делегирования `mis-proj-lib-common`)
 его методику, actual diff/base и полный воспроизводимый снимок (включая новые
 файлы/spec/режимы), требования/rules и результаты checks. Этот flow явно требует
 такой делегации; reviewer не автор/проектировщик/исправитель, работает read-only без tracker
@@ -195,10 +239,11 @@ fingerprint путей/байтов/режимов с additions/deletions; не 
 Область и исключения объяви до review; не скрывай относящиеся файлы.
 
 Получи verdict/provenance/версию, required high/medium и optional low. Self-review
-не gate. Недоступен профиль `advanced`, отдельный контекст или mandatory evidence →
+не gate. Недоступен профиль `advanced` (или независимый read-only субагент в
+совместимом харнесе), отдельный контекст или mandatory evidence →
 `unverified`/blocker, не checked candidate. High/medium → исправление через
 implement-change, повтор затронутых checks, sync-spec при изменении контракта и
-независимый `advanced` re-review изменённого кандидата с прежними finding IDs. Low можно
+независимый re-review изменённого кандидата с прежними finding IDs. Low можно
 обоснованно отложить. Ни число раундов, ни собственная правка не дают approval.
 Любые последующие edits/integration инвалидируют review затронутой версии.
 

@@ -12,13 +12,13 @@ description: Предопределённая структура и инстру
 
 | Компонент | Соглашение |
 | --- | --- |
-| Harness | OpenCode **2.0.27+** с доступными нативными worktree/session инструментами; проверить реальную сборку |
+| Harness | OpenCode **2.0.27+** с доступными нативными worktree/session инструментами, либо совместимый харнес (например, Antigravity) с разрешённым штатным `git worktree` fallback, отдельным `BEADS_ACTOR` и независимым read-only субагентом-ревьюером; проверить реальные capabilities |
 | Tracker | Beads CLI `bd`, готовое workspace проекта, native `epic`, `task`, `bug`, `blocks`, операции чтения/записи/публикации |
 | VCS | Git, один репозиторий = один MIS-проект, известная основная ветка и публикационный remote |
 | Knowledge | `docs/product/`, `docs/spec/`, `docs/rules/`, Markdown/OKF |
 | Agent instructions | Корневой `AGENTS.md` указывает на проектные требования и правила |
-| Agent profiles | Доступные для делегирования `standard` и `advanced`; конкретные модели/варианты и разрешения задаёт пользователь в нативной конфигурации OpenCode |
-| Skills | Локально установленные скиллы **MIS** и команды `mis-plan`, `mis-bug`, `mis-run`, `mis-status`, `mis-install`, `mis-update` |
+| Agent profiles | В OpenCode — доступные для делегирования `standard` и `advanced` (конкретные модели/варианты и разрешения задаёт пользователь в нативной конфигурации OpenCode); в совместимом не-OpenCode харнесе — эквивалентный отдельный read-only субагент на старшей модели для независимого review/re-review |
+| Skills | Локально установленные скиллы **MIS** в `.opencode/skills/` и команды OpenCode `mis-plan`, `mis-bug`, `mis-run`, `mis-status`, `mis-install`, `mis-update`; для автоматического обнаружения в Antigravity проект может добавить корневой `.agents/skills.json` со ссылкой на `.opencode/skills` |
 
 **MIS не имеет `mis.yaml`.** Нет выбора worktree adapter, tasks adapter, OKF-пути или модели lifecycle. Нет автоматического поиска альтернативного трекера или создания приложения. Настройки Beads остаются нативными: `.beads/`, embedded Dolt, remote того же Git-репозитория и `refs/dolt/data`; живая БД не коммитится в primary branch. Существующий иной workspace установщик не мигрирует без отдельного решения.
 
@@ -47,4 +47,10 @@ description: Предопределённая структура и инстру
 
 ## Совместимость и ограничения
 
-Не внедрять поддержку иного harness, monorepo со многими MIS-проектами, произвольных адаптеров трекера или «план Б» для отсутствующего native worktree. Поддержку расширять только по отдельному требованию.
+Основной харнес — OpenCode 2.0+; дополнительно поддерживается совместная работа
+с совместимыми харнесами (например, Antigravity) по правилам fallback в
+`mis-flow-run`, `mis-proj-lib-common` и `mis-proj-op-beads` (штатный `git worktree`,
+отдельный `BEADS_ACTOR`, неприкосновенность резерваций `mis_dispatcher` и
+отдельный read-only субагент-ревьюер). При наличии нативных worktree/session
+инструментов OpenCode fallback не используется. Не внедрять monorepo со многими
+MIS-проектами, Worktrunk или произвольные адаптеры трекера без отдельного требования.

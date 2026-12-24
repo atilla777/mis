@@ -21,12 +21,16 @@ Beads — `mis-proj-op-update`. Оба режима используют оди�
 - Прочитай AGENTS.md (если есть), status/log/remotes и применимые правила
   публикации. Сам MIS не является потребителем. Сохрани чужие файлы, hooks,
   инструкции и существующие БД; не выполняй reinit/force/reset/delete/migration.
-- Нужны Git, Python 3, OpenCode с native worktree/session tools, bd и Dolt.
+- Нужны Git, Python 3, OpenCode с native worktree/session tools (либо
+  совместимый харнес, например Antigravity, с разрешённым `git worktree`
+  fallback), bd и Dolt.
   Проверенный baseline: OpenCode 2.0.32, bd 1.3.1, Dolt 2.4.1; прочитай реальные
   help init/bootstrap/remote/config. Нет средства — точный blocker, не auto-install.
 - Установи точный root, primary branch и единственный разрешённый Git destination.
   Для существующего проекта соблюдай его dedicated worktree/review правила;
-  worktree создавай/находи native OpenCode, переходи session_move с read-back.
+  в OpenCode worktree создавай/находи native инструментами и переходи
+  `session_move` с read-back, а в совместимом харнесе без них — штатным
+  `git worktree` с явной проверкой пути и ветки по `mis-flow-run`.
   Новую БД подготавливай в canonical root проекта, не отдельную для каждой
   linked worktree. Если правила запрещают запись туда, останови этот этап и
   укажи конфликт; не создавай альтернативную БД ради обхода.
@@ -111,15 +115,20 @@ MIS-маршрутизацию/ссылки к существующим инст
 политике. Если помогаешь подготовить инструкции, согласуй политику с владельцем;
 пакетный скрипт её не генерирует, существующим проектам она не навязывается.
 Убедись, что пакет versioned и доступен новым worktree/сессиям; не force-add
-ignored файлы и не коммить всю `.opencode/` без проверки.
+ignored файлы и не коммить всю `.opencode/` без проверки. Для автоматического
+обнаружения скиллов MIS в Antigravity без дублирования файлов проект может
+добавить корневой `.agents/skills.json` со ссылкой на `.opencode/skills`.
 
-Проверь точные skill IDs/paths/bodies и command templates в реальном OpenCode,
+Проверь точные skill IDs/paths/bodies и command templates в реальном OpenCode
+(или в совместимом не-OpenCode харнесе — обнаружение `.opencode/skills` и
+установленные байты `.opencode/commands/`),
 package no-op, bd context/status, существующие ID и remote history. Применимые
 проектные проверки/review до Git-публикации обязательны. Для требуемого review
 загрузи `mis-proj-lib-common` и его `references/delegation.md`: только отдельный
-read-only контекст `advanced`, не автор/проектировщик/исправитель. Недоступен
-профиль/контекст — `unverified`/blocker без замены на general/self-review;
-re-review следует той же политике. Git и Dolt — отдельные
+read-only контекст `advanced` (либо отдельный read-only субагент на старшей
+модели в совместимом харнесе), не автор/проектировщик/исправитель. Недоступен
+независимый read-only контекст — `unverified`/blocker без замены на
+general/self-review; re-review следует той же политике. Git и Dolt — отдельные
 эффекты даже при одном GitHub repository. Для Dolt загрузи `mis-proj-op-beads`
 и его `references/dolt-publication.md`: authority на shared history,
 non-force push и fresh remote confirmation; приоритет не обходит ограничения.

@@ -9,8 +9,14 @@ reopen и автоматическая Dolt-публикация здесь не
 ## Выбор и владение
 
 - Узнай effective actor (`--actor`, `BEADS_ACTOR`, Git user.name, USER по реальным
-  CLI capabilities); не меняй actor ради присвоения чужой работы. Перед claim
-  нужны один exact `task|bug`, актуальные поля/статус/assignee, parent и blockers.
+  CLI capabilities); не меняй actor ради присвоения чужой работы. В не-OpenCode
+  харнесе, разделяющем OS/Git-пользователя с OpenCode, используй отдельный
+  постоянный actor харнеса (например, `--actor antigravity` /
+  `BEADS_ACTOR=antigravity`), передавая его явно в каждую изменяющую команду `bd`
+  (включая `--claim`, `--append-notes`, `close`) в stateless-shell харнесах и
+  подтверждая `assignee` при read-back, чтобы задачи разных харнесов не
+  смешивались. Перед claim нужны один exact `task|bug`, актуальные
+  поля/статус/assignee, parent и blockers.
 - `bd -C <root> --readonly ready --limit 0 --json` — native eligibility для новых
   открытых работ. Фильтруй допустимый type/owner/scope; Epic не выполняется.
   In-progress resume ищется через all-status inventory и точный show, а не ready.
@@ -38,6 +44,8 @@ writer. Не меняй статус/assignee, scope или граф ради у
 
 Если есть metadata `mis_dispatcher`, сначала применяй **MIS dispatcher reservation v1**
 из `mis-flow-run`: exact текущая сессия и metadata read-back, не только общий actor.
+В не-OpenCode харнесе (без `OPENCODE_SESSION_ID`) любой Bead с `mis_dispatcher`
+считается чужим/зарезервированным и не подлежит claim или правке.
 Непосредственно перед claim заново проверь резервирование. Dispatcher не claim-ит
 задачи и не меняет actor/status; он использует guarded metadata reservation.
 Это кооперативная защита MIS: произвольный внешний `bd --claim` её не соблюдает;
@@ -63,7 +71,9 @@ requirements/notes. При появившемся blocker не меняй код
 
 `bd -C <root> --sandbox update <id> --append-notes <bounded-text> --if-status in_progress --if-assignee <actor> --json`
 
-Сохраняй реальный Task ID, directory, branch, base SHA для resume; затем spec paths
+Сохраняй реальный Task ID, directory, branch, base SHA для resume (для
+не-OpenCode харнеса — также `harness` и `session` ID, чтобы параллельные сессии
+одного харнеса не путали владение); затем spec paths
 и краткие проверенные факты кандидата/ограничения. Перед append проверь наличие
 эквивалентного результата в полных notes; после — read-back, сохрани остальные
 поля. Для spec link используй notes (поддерживает несколько файлов), без отдельной

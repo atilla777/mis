@@ -19,7 +19,10 @@ not only at review. If skill discovery is unavailable, read the library and
 resource by their verified absolute paths.
 
 1. Read consumer AGENTS.md, Git status/log, existing installation record and publication rules.
-   Preserve all unrelated work. Follow required native OpenCode worktree/session rules;
+   Preserve all unrelated work. Follow required worktree/session rules: in
+   OpenCode use only native OpenCode worktree/session tools (if unavailable in
+   OpenCode, stop without shell fallback); only in a compatible non-OpenCode
+   harness lacking those native tools use the standard `git worktree` fallback;
    never modify the primary copy when the project requires a dedicated worktree.
 2. Locate a trusted external checkout of `https://github.com/atilla777/mis`.
    Verify its origin before fetching. Resolve the requested revision, or freshly fetched
@@ -46,8 +49,10 @@ resource by their verified absolute paths.
    `--apply` and inspect Git diff: target bytes and recorded SHA must agree.
    Do not run concurrently with another writer. This is not a transactional installer;
    on I/O interruption preserve the copy and investigate, never reset local work.
-6. Verify the real OpenCode registry for this consumer location: exact target MIS IDs,
-   paths/bodies and command templates, not just counts or an unfiltered truncated list.
+6. Verify the real OpenCode registry for this consumer location (or in a
+   compatible non-OpenCode harness, `.opencode/skills` discovery plus on-disk
+   `.opencode/commands/` payload bytes): exact target MIS IDs, paths/bodies and
+   command templates, not just counts or an unfiltered truncated list.
     Read `references/verification.md` from the same `mis-proj-lib-common` before
     choosing consumer checks: preserve the project's gate and stricter policy,
     add affected checks, reuse applicable exact-snapshot evidence without bypassing
@@ -56,9 +61,10 @@ resource by their verified absolute paths.
     rewriting consumer policy. Before publication obtain independent read-only review
    when required by the project, bound to the complete candidate tree. Load
    `mis-proj-lib-common` and its `references/delegation.md` for that review: use
-   a separate read-only `advanced` context, never the author/designer/fixer.
-   Missing profile/context is an `unverified` blocker, not a `general`/self-review
-   fallback. Re-review follows the same policy. Preserve project
+   a separate read-only `advanced` context (or an independent read-only subagent
+   on a senior model in a compatible non-OpenCode harness), never the author/designer/fixer.
+   Missing independent read-only context is an `unverified` blocker, not a
+   `general`/self-review fallback. Re-review follows the same policy. Preserve project
    authorization boundaries. Commit only the requested update and publish non-force
    only when authorized, then independently verify the remote SHA/reachability and status.
 7. Report old → new SHA, changed files, checks, Git publication separately, limitations
